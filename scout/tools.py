@@ -32,6 +32,9 @@ def _slim(r: dict) -> dict:
         "location": (r.get("location") or {}).get("display_name", ""),
         "min": r.get("salary_min"),
         "max": r.get("salary_max"),
+        # Adzuna does not consistently expose a salary period. Keep it explicit
+        # and unknown rather than guessing hourly/annual from the value magnitude.
+        "salary_period": r.get("salary_period") or r.get("salary_type"),
         "predicted": str(r.get("salary_is_predicted", "0")) == "1",
         "desc": (r.get("description") or "")[:600],
         "created": r.get("created"),
