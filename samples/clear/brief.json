@@ -1,0 +1,38 @@
+{
+  "summary": "Talent market analysis for Data Analyst in Bangalore based on 57 postings. Search scope matches the requested location. Note that sample sizes are small across compensation and specific skill mentions.",
+  "insights": [
+    {
+      "finding": "Market demand is highly concentrated with a total of 57 postings analyzed in Bangalore.",
+      "postings_behind": 57,
+      "confidence": "High"
+    },
+    {
+      "finding": "SQL is the most prominent technical skill appearing across 5 postings.",
+      "postings_behind": 5,
+      "confidence": "Low"
+    },
+    {
+      "finding": "Python is identified as a key requirement in 3 postings.",
+      "postings_behind": 3,
+      "confidence": "Low"
+    }
+  ],
+  "recommendations": {
+    "job_title": "Data Analyst",
+    "salary_band": "insufficient pay data",
+    "lead_skills": [
+      "sql",
+      "python",
+      "power bi",
+      "pyspark",
+      "etl"
+    ]
+  },
+  "outlook": "Competitive",
+  "outlook_reason": "Low posting volume and small sample sizes indicate a niche or emerging market segment in Bangalore.",
+  "run_notes": [
+    "Postings analysed: 57 (57 with skills extracted)",
+    "Salary disclosed in 3 postings (5.3%); predicted salaries excluded",
+    "Fetched 143 raw, 112 unique, 57 relevant postings."
+  ]
+}
