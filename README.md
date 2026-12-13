@@ -13,6 +13,8 @@ A human-in-the-loop talent-market research agent built with **LangGraph, LangCha
 - Deduplicates and filters postings, then broadens the search at most twice when evidence is sparse.
 - Extracts skills in parallel batches with LangGraph `Send`; normalizes common skill aliases and counts each skill once per posting.
 - Computes posting volume, recency, employer concentration, salary disclosure and salary distribution in Python.
+- Preserves the retained source postings and maps extracted skills back to supporting job records.
+- Provides searchable, paginated source listings, original Adzuna links, CSV export and a JSON evidence export.
 - Produces Pydantic-validated JSON and readable Markdown, with evidence counts, confidence labels, recommendations and run notes.
 - Provides two Streamlit intake experiences: a single form for all hiring details, and a guided one-category-at-a-time wizard.
 - Both intake modes feed the same LangGraph research workflow and support agent-generated clarification/resume when needed.
@@ -108,7 +110,7 @@ Streamlit:
 streamlit run app.py
 ```
 
-The UI offers **Quick intake** (all categories in one form) and **Guided intake** (one category per step). Both modes share the same graph, handle agent clarification pauses, display computed analysis, and support JSON/Markdown downloads.
+The UI offers **Quick intake** (all categories in one form) and **Guided intake** (one category per step). Both modes share the same graph, handle agent clarification pauses, display computed analysis, and support JSON/Markdown downloads. Completed runs also expose searchable and paginated source postings, original job links, skill-level evidence, and CSV/JSON evidence exports.
 
 ## Tests and quality checks
 
@@ -126,7 +128,7 @@ The unit tests cover conservative salary-period handling and the skill-frequency
 ## Known limitations
 
 - Search coverage is limited to the selected jobs API, its supported countries and its available fields.
-- The API may provide no salary-period metadata. Those salary records are deliberately excluded from annualized statistics; no currency conversion is attempted.
+- Salary values reported by the API are counted separately from salary records that can be annualized. Records with missing/unsupported periods and predicted values are excluded from annualized statistics; no currency conversion is attempted.
 - Job descriptions are truncated to control context and cost, which can undercount skills.
 - The title relevance filter is token-overlap based and may miss unusual employer wording.
 - Skill extraction can fail for an individual batch; the report records failed batches and uses all analysed postings as the percentage denominator to avoid inflating prevalence.
@@ -156,3 +158,17 @@ The unit tests cover conservative salary-period handling and the skill-frequency
 ├── .env.example
 └── requirements.txt
 ```
+
+
+## Session history and memory
+
+The Streamlit sidebar keeps a local history of completed reports in
+`.talent_scout_history/history.json`, so reports remain available after an app
+restart on the same machine. This folder is ignored by Git because it contains
+generated research output.
+
+The LangGraph graph is compiled with `MemorySaver`. Each run receives a unique
+`thread_id`, and clarification resumes with `Command(resume=...)` on that same
+thread. `MemorySaver` checkpoints are process-local: they can resume while the
+Streamlit Python process remains alive, but they are not durable after a server
+restart. The JSON history preserves completed reports, not resumable graph state.

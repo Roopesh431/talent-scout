@@ -64,7 +64,7 @@ class State(TypedDict, total=False):
 def llm():
     if init_chat_model is None:
         raise RuntimeError("Install requirements.txt before running the agent") from _DEPENDENCY_ERROR
-    return init_chat_model(os.getenv("LLM_MODEL", "anthropic:claude-sonnet-4-6"), temperature=0)
+    return init_chat_model(os.getenv("LLM_MODEL", "google_genai:gemini-2.5-flash"), temperature=0)
 
 
 def structured(schema):
@@ -195,6 +195,23 @@ def _canon(s: str) -> str:
     return ALIAS.get(s, s)
 
 
+def _location_key(value: str, country_code: str = "") -> str:
+    """Normalize common city/country suffixes for scope comparisons, not geocoding."""
+    text = re.sub(r"\s+", " ", (value or "").strip().lower())
+    text = re.sub(r"[,\s]+", " ", text)
+    country_names = {
+        "in": {"india"}, "us": {"usa", "united states", "united states of america"},
+        "gb": {"uk", "united kingdom", "great britain"}, "ca": {"canada"},
+        "au": {"australia"}, "de": {"germany"}, "fr": {"france"}, "sg": {"singapore"},
+    }
+    words = text.split()
+    if country_code and words and " ".join(words[-2:]) in country_names.get(country_code, set()):
+        words = words[:-2]
+    elif country_code and words and words[-1] in country_names.get(country_code, set()):
+        words = words[:-1]
+    return " ".join(words)
+
+
 def stats(state: State):
     posts, req = state["postings"], state["request"]
     n = len(posts)
@@ -212,10 +229,21 @@ def stats(state: State):
     # Only aggregate salaries when the API payload explicitly provides a period.
     sal = []
     salary_periods = Counter()
+    salary_reported = 0
+    salary_missing_period = 0
+    salary_predicted = 0
     for p in posts:
         lo, hi = p.get("min"), p.get("max")
+        has_salary = lo is not None or hi is not None
+        if not has_salary:
+            continue
+        if p.get("predicted"):
+            salary_predicted += 1
+            continue
+        salary_reported += 1
         period = (p.get("salary_period") or "").strip().lower()
-        if lo is None or hi is None or p.get("predicted") or not period:
+        if lo is None or hi is None or not period:
+            salary_missing_period += 1
             continue
         mid = (float(lo) + float(hi)) / 2
         if period in {"hour", "hourly"}:
@@ -227,18 +255,25 @@ def stats(state: State):
         elif period in {"month", "monthly"}:
             mid *= 12
         elif period not in {"year", "yearly", "annual", "annually"}:
+            salary_missing_period += 1
             continue
         sal.append(mid)
         salary_periods[period] += 1
-    comp = {"currency": cur, "period": "annual", "n_with_salary": len(sal),
-            "disclosure_pct": round(100 * len(sal) / n, 1) if n else 0,
+    comp = {"currency": cur, "period": "annual", "n_salary_reported": salary_reported,
+            "salary_reported_pct": round(100 * salary_reported / n, 1) if n else 0,
+            "n_with_salary": len(sal), "n_missing_or_unsupported_period": salary_missing_period,
+            "n_predicted_excluded": salary_predicted,
+            "annualized_salary_pct": round(100 * len(sal) / n, 1) if n else 0,
+            "disclosure_pct": round(100 * salary_reported / n, 1) if n else 0,
             "median": round(st.median(sal)) if sal else None,
             "p25": round(st.quantiles(sal, n=4, method="inclusive")[0]) if len(sal) >= 2 else None,
             "p75": round(st.quantiles(sal, n=4, method="inclusive")[2]) if len(sal) >= 2 else None}
     if req.get("currency") and req["currency"] != CURRENCY.get(req["country_code"], req["currency"]):
         notes.append(f"Requested currency {req['currency']} but API returns local currency; no FX conversion done.")
-    if len(sal) < len([p for p in posts if p.get("min") is not None and p.get("max") is not None and not p.get("predicted")]):
-        notes.append("Some disclosed salary records were excluded because the pay period was missing or unsupported; no period was inferred.")
+    if salary_reported and salary_missing_period:
+        notes.append(f"Salary values were present in {salary_reported} postings; {salary_missing_period} could not be annualized because the pay period or range was missing/unsupported.")
+    elif salary_reported == 0:
+        notes.append("No salary values were supplied by the source for these postings.")
     rows = {r["idx"]: r["skills"] for r in state.get("skill_rows", [])}
     # The percentage denominator is all postings analysed, not only successful batches.
     # This avoids inflating skill prevalence when a batch extraction fails.
@@ -247,20 +282,42 @@ def stats(state: State):
     skills = [{"skill": k, "postings": v,
                "pct": round(100 * v / skill_denominator, 1) if skill_denominator else 0}
               for k, v in cnt.most_common(15)]
+    skill_evidence = {}
+    for idx, extracted in rows.items():
+        if not isinstance(idx, int) or idx < 0 or idx >= len(posts):
+            continue
+        post = posts[idx]
+        for raw_skill in set(_canon(x) for x in extracted if isinstance(x, str) and x.strip()):
+            skill_evidence.setdefault(raw_skill, []).append({
+                "id": post.get("id"), "title": post.get("title"),
+                "company": post.get("company"), "location": post.get("location"),
+                "created": post.get("created"), "url": post.get("url"),
+            })
+    employer_counts = Counter((p.get("company") or "Unknown").strip() or "Unknown" for p in posts)
+    top_employers = employer_counts.most_common(10)
+    top_employer_share = round(100 * top_employers[0][1] / n, 1) if n else 0
+    top_three_share = round(100 * sum(v for _, v in top_employers[:3]) / n, 1) if n else 0
+    employer_metrics = {
+        "unique_employers": len(employer_counts),
+        "top_employers": top_employers,
+        "top_employer_share_pct": top_employer_share,
+        "top_three_employer_share_pct": top_three_share,
+    }
     if n < MIN_POSTINGS:
         notes.append(f"Only {n} relevant postings after {state['retries']} broadening attempts; evidence is thin.")
     if n > MAX_ANALYSE:
         notes.append(f"{n} postings found; analysed first {MAX_ANALYSE} (cost cap).")
     where = state["plan"]["where"]
     scope = where or f"country-wide ({req['country_code']})"
-    if scope != req["location"]:
-        notes.append(f"Search scope was '{scope}', not the requested '{req['location']}'.")
-    analysis = {"search_scope": scope, "requested_location": req["location"], "n_postings": n,
-                "n_skill_analysed": len(rows), "n_salary_annualized": len(sal),
+    same_location = bool(where) and _location_key(where, req.get("country_code", "")) == _location_key(req["location"], req.get("country_code", ""))
+    if not same_location:
+        notes.append(f"Search scope was '{scope}', which may differ from requested location '{req['location']}'.")
+    analysis = {"search_scope": scope, "requested_location": req["location"], "location_scope_matches": same_location,
+                "n_postings": n, "n_skill_analysed": len(rows), "n_salary_annualized": len(sal),
                 "demand": {"median_age_days": st.median(ages) if ages else None,
                            "pct_within_14d": round(100 * sum(a <= 14 for a in ages) / len(ages), 1) if ages else None,
-                           "top_employers": Counter(p["company"] for p in posts).most_common(5)},
-                "compensation": comp, "skills": skills}
+                           "top_employers": top_employers[:5], "employer_concentration": employer_metrics},
+                "compensation": comp, "skills": skills, "skill_evidence": skill_evidence}
     return {"analysis": analysis, "notes": notes}
 
 
@@ -282,16 +339,20 @@ def write_brief(state: State):
                "skill -> that skill's postings, demand -> n_postings). salary_band from p25-p75 with currency "
                "(say 'insufficient pay data' if n_with_salary < 5). lead_skills = top 5-8 skills. Outlook from volume, "
                "employer concentration, recency and skill breadth. Low pay disclosure is a data-quality caveat, NOT a hiring-"
-               "difficulty signal. If search_scope differs from requested_location (e.g. country-wide), say so "
-               "explicitly in the summary. Flag small samples.")
+               "difficulty signal. Distinguish source salary values from usable annualized salary records; never say "
+               "zero employers disclosed pay if raw salary values existed but periods were missing. Use employer "
+               "concentration metrics when discussing competition, and do not claim concentration is significant "
+               "without evidence. If location_scope_matches is false, state the scope difference. Flag small samples.")
         b = structured(Brief).invoke([("system", sys), ("user", f"Request: {req}\nAnalysis: {a}")])
     for i in b.insights:  # confidence is rule-based, not LLM-chosen
         i.postings_behind = min(i.postings_behind, n)
         i.confidence = _tag(i.postings_behind)
     notes = [f"Q: {x['q']} | A: {x['a']}" for x in state.get("qa", [])]
     notes += [f"Postings analysed: {n} ({a['n_skill_analysed']} with skills extracted)",
-              f"Salary disclosed in {a['compensation']['n_with_salary']} postings "
-              f"({a['compensation']['disclosure_pct']}%); predicted salaries excluded"]
+              f"Employer-reported salary values present in {a['compensation']['n_salary_reported']} postings "
+              f"({a['compensation']['salary_reported_pct']}%); {a['compensation']['n_with_salary']} could be annualized; "
+              f"{a['compensation']['n_missing_or_unsupported_period']} had missing/unsupported periods; "
+              f"{a['compensation']['n_predicted_excluded']} predicted records excluded"]
     b.run_notes = notes + state.get("notes", [])
     return {"brief": b.model_dump()}
 

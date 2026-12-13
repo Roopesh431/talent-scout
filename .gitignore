@@ -9,4 +9,6 @@ venv/
 .streamlit/secrets.toml
 .DS_Store
 *.pdf
+
+# Local saved report history (never commit generated client reports)
 .talent_scout_history/

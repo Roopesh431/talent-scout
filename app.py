@@ -92,6 +92,7 @@ def history_record(thread_id, values, result, status):
         "request": request,
         "brief": brief,
         "analysis": analysis,
+        "postings": result.get("postings", []) if result else [],
         "questions": questions,
         "raw_values": values,
     }
@@ -111,6 +112,78 @@ def run_agent(graph, values):
     st.session_state.active_result = result
     st.session_state.active_values = values
     st.session_state.selected_history_id = thread_id
+
+
+def postings_csv(postings):
+    import csv
+    import io
+    buffer = io.StringIO()
+    fields = ["id", "title", "company", "location", "created", "min", "max", "salary_period", "url"]
+    writer = csv.DictWriter(buffer, fieldnames=fields, extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(postings or [])
+    return buffer.getvalue()
+
+
+def render_evidence(postings, analysis, key_prefix="evidence"):
+    postings = postings or []
+    st.subheader("Source job postings")
+    st.caption(f"{len(postings)} retained relevant postings from the Adzuna search. Listings are the evidence set used by this run.")
+    if not postings:
+        st.info("This saved report predates source-listing capture, or no postings were retained. Run a new search to generate a browsable evidence set.")
+        return
+
+    skills = (analysis or {}).get("skills", [])
+    evidence = (analysis or {}).get("skill_evidence", {})
+    demand = (analysis or {}).get("demand", {})
+    concentration = demand.get("employer_concentration", {})
+    if concentration:
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Unique employers", concentration.get("unique_employers", 0))
+        m2.metric("Top employer share", f"{concentration.get('top_employer_share_pct', 0)}%")
+        m3.metric("Top 3 employer share", f"{concentration.get('top_three_employer_share_pct', 0)}%")
+    if skills:
+        with st.expander("Inspect postings behind skill findings", expanded=False):
+            skill_names = [x["skill"] for x in skills]
+            selected_skill = st.selectbox("Choose a reported skill", skill_names, key=f"{key_prefix}_skill")
+            supporting = evidence.get(selected_skill, [])
+            st.caption(f"{len(supporting)} supporting postings · reported count: {next((x['postings'] for x in skills if x['skill'] == selected_skill), len(supporting))}")
+            for item in supporting[:100]:
+                title = item.get("title") or "Untitled posting"
+                company = item.get("company") or "Unknown employer"
+                location = item.get("location") or "Location not supplied"
+                url = item.get("url")
+                st.markdown(f"**{title}** · {company}  \n{location}")
+                if url:
+                    st.markdown(f"[Open original posting]({url})")
+                st.divider()
+            if len(supporting) > 100:
+                st.caption("Showing the first 100 supporting postings to keep the interface responsive.")
+
+    with st.expander("Browse all source postings", expanded=True):
+        search = st.text_input("Filter by title, employer or location", key=f"{key_prefix}_filter")
+        filtered = [p for p in postings if search.lower() in " ".join(str(p.get(k) or "") for k in ("title", "company", "location")).lower()] if search else postings
+        page_size = 20
+        pages = max(1, (len(filtered) + page_size - 1) // page_size)
+        page = st.selectbox("Page", list(range(1, pages + 1)), key=f"{key_prefix}_page_{search.strip().lower()}")
+        start = (int(page) - 1) * page_size
+        st.caption(f"Showing {min(start + 1, len(filtered)) if filtered else 0}–{min(start + page_size, len(filtered))} of {len(filtered)} matching postings")
+        for item in filtered[start:start + page_size]:
+            title = item.get("title") or "Untitled posting"
+            company = item.get("company") or "Unknown employer"
+            location = item.get("location") or "Location not supplied"
+            created = item.get("created") or "Date not supplied"
+            salary = "Salary not supplied"
+            if item.get("min") is not None or item.get("max") is not None:
+                salary = f"{item.get('min', '—')} – {item.get('max', '—')} ({item.get('salary_period') or 'period not specified'})"
+            with st.container(border=True):
+                st.markdown(f"**{title}**")
+                st.write(f"{company} · {location}")
+                st.caption(f"Posted: {created} · Salary: {salary}")
+                if item.get("url"):
+                    st.markdown(f"[View original job posting]({item['url']})")
+        st.download_button("Download all source postings (CSV)", postings_csv(postings), "source_job_postings.csv", "text/csv", key=f"{key_prefix}_csv")
+        st.download_button("Download evidence dataset (JSON)", json.dumps({"postings": postings, "analysis": analysis or {}}, indent=2), "market_evidence.json", "application/json", key=f"{key_prefix}_json")
 
 
 COUNTRIES = ["India", "United States", "United Kingdom", "Canada", "Australia", "Germany", "Singapore"]
@@ -326,6 +399,7 @@ elif active and active.get("brief"):
     if active.get("analysis"):
         with st.expander("Computed analysis and evidence counts"):
             st.json(active["analysis"])
+    render_evidence(active.get("postings", []), active.get("analysis", {}), key_prefix=f"active_{active_tid}")
     st.caption("Source: Adzuna API. Metrics depend on source coverage and available fields.")
 
 elif selected:
@@ -340,6 +414,7 @@ elif selected:
         if selected.get("analysis"):
             with st.expander("Saved analysis"):
                 st.json(selected["analysis"])
+        render_evidence(selected.get("postings", []), selected.get("analysis", {}), key_prefix=f"saved_{selected['thread_id']}")
     elif selected.get("status", "").startswith("Paused"):
         st.warning("This run was paused, but its in-memory checkpoint is no longer available. Start a new run to continue.")
     else:
