@@ -1,6 +1,6 @@
 # Talent Market Scout Agent
 
-A human-in-the-loop talent-market research agent built with **LangGraph, LangChain, Pydantic, Streamlit, and the Adzuna Jobs API**. Given a hiring request, it clarifies ambiguity, plans a search, collects and deduplicates live job postings, analyses demand/compensation/skills, and produces an evidence-backed market brief in JSON and Markdown.
+A human-in-the-loop talent-market research agent built with **LangGraph, LangChain, Gemini, Pydantic, Streamlit, and the Adzuna Jobs API**. Given a hiring request, it clarifies ambiguity, plans a search, collects and deduplicates live job postings, analyses demand/compensation/skills, and produces an evidence-backed market brief in JSON and Markdown.
 
 > This is an assessment project, not a commercial labour-market data product. Results depend on the coverage and fields returned by the configured jobs API. Treat estimates as directional, especially for small samples.
 
@@ -14,7 +14,9 @@ A human-in-the-loop talent-market research agent built with **LangGraph, LangCha
 - Extracts skills in parallel batches with LangGraph `Send`; normalizes common skill aliases and counts each skill once per posting.
 - Computes posting volume, recency, employer concentration, salary disclosure and salary distribution in Python.
 - Produces Pydantic-validated JSON and readable Markdown, with evidence counts, confidence labels, recommendations and run notes.
-- Provides a Streamlit UI with clarification/resume and downloadable outputs, plus a CLI for reproducible runs.
+- Provides two Streamlit intake experiences: a single form for all hiring details, and a guided one-category-at-a-time wizard.
+- Both intake modes feed the same LangGraph research workflow and support agent-generated clarification/resume when needed.
+- Provides downloadable JSON/Markdown outputs, plus a CLI for reproducible runs.
 
 ## Architecture
 
@@ -54,7 +56,7 @@ Salary handling is intentionally conservative: predicted salary records are excl
 
 - Python 3.10+
 - Adzuna API credentials (`ADZUNA_APP_ID`, `ADZUNA_APP_KEY`)
-- An LLM provider API key supported by LangChain's `init_chat_model`. The default is Anthropic; OpenAI can be selected with `LLM_MODEL=openai:<model>`.
+- A Gemini API key from Google AI Studio (`GOOGLE_API_KEY`). The default model is `google_genai:gemini-2.5-flash`.
 
 ## Setup
 
@@ -83,13 +85,13 @@ cp .env.example .env
 Example `.env`:
 
 ```dotenv
-ANTHROPIC_API_KEY=replace_me
+GOOGLE_API_KEY=replace_me
 ADZUNA_APP_ID=replace_me
 ADZUNA_APP_KEY=replace_me
-LLM_MODEL=anthropic:claude-sonnet-4-6
+LLM_MODEL=google_genai:gemini-2.5-flash
 ```
 
-For OpenAI, set `OPENAI_API_KEY` and change `LLM_MODEL` to an available `openai:<model>` identifier. Keep credentials local.
+The Gemini integration is provided by `langchain-google-genai`. Keep credentials local and never commit `.env`.
 
 ## Run
 
@@ -106,7 +108,7 @@ Streamlit:
 streamlit run app.py
 ```
 
-The UI accepts a role, location and seniority, handles the clarification pause, displays the brief and computed source analysis, and supports JSON/Markdown downloads.
+The UI offers **Quick intake** (all categories in one form) and **Guided intake** (one category per step). Both modes share the same graph, handle agent clarification pauses, display computed analysis, and support JSON/Markdown downloads.
 
 ## Tests and quality checks
 

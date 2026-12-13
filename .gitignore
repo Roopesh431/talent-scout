@@ -9,3 +9,4 @@ venv/
 .streamlit/secrets.toml
 .DS_Store
 *.pdf
+.talent_scout_history/
